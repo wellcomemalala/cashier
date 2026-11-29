@@ -2036,9 +2036,10 @@ function showReceipt(bill){
 function drawReceipt(cv, bill){
   var W = 520, P = 26, S = 2;                 // S = scale เพื่อให้รูปคมชัด
   var rows = bill.items.length;
+  var pts = Math.max(0, Math.floor((Number(bill.total) || 0) / 50));
   /* ความสูงต้องครอบคลุมทุกบรรทัดที่วาดจริงด้านล่าง (เดิมคำนวณน้อยไป ทำให้ยอดสุทธิ/วิธีชำระ/
      ท้ายบิลถูกตัดพ้นขอบรูปที่บันทึก/แชร์ — คำนวณใหม่ให้ตรงกับความสูงที่ใช้จริงทุกบรรทัด + กันเผื่อ 20px) */
-  var H = 400 + rows * 30
+  var H = 426 + rows * 30
     + (bill.staff ? 24 : 0)
     + (bill.awayTotal ? 24 : 0)
     + (bill.discount ? 24 : 0)
@@ -2086,6 +2087,7 @@ function drawReceipt(cv, bill){
   y += 28; txt('ชำระโดย ' + bill.method, P, 15, 'left', '#7a756e');
   if (bill.received) { txt('รับ ' + baht(bill.received) + ' / ทอน ' + baht(bill.change), W-P, 15, 'right', '#7a756e'); }
   if (bill.note) { y += 26; txt('โน้ต: ' + bill.note, P, 14, 'left', '#7a756e'); }
+  y += 26; txt('⭐ แต้มที่ได้รับ (ทุก 50 บาท = 1 แต้ม)', P, 15, 'left', '#8A5A00'); txt(pts.toLocaleString('th-TH') + ' แต้ม', W-P, 16, 'right', '#C1533A', true);
   y += 30; line(true);
   y += 24; txt('ขอบคุณที่ใช้บริการ', W/2, 14, 'center', '#7a756e');
 }
