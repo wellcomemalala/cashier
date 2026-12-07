@@ -49,6 +49,12 @@ input,select{font-family:inherit;font-size:16px}
 .tbtn .aw{font-size:12px;font-weight:700;color:#b85f0c;background:#ffe2bd;border-radius:6px;padding:1px 6px}
 .tcell{position:relative;display:flex}
 .tcell .tbtn{flex:1;width:100%}
+/* ย้ายโต๊ะ (ลูกค้าย้ายที่นั่ง) */
+.seatGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin:6px 0 4px}
+.seatGrid .tbtn{min-height:66px;font-size:18px;padding:8px 4px}
+.seatGrid .tbtn.free{background:#eefaf3;border-color:#2e9b5f}
+.seatGrid .tbtn.free .sub{color:#2e7d4f}
+.seatGrid .tbtn[disabled]{opacity:.45;cursor:not-allowed}
 .tclr{position:absolute;top:5px;right:5px;z-index:2;width:23px;height:23px;line-height:19px;padding:0;border-radius:50%;font-size:13px;font-weight:700;background:#fff;border:1.5px solid #C1533A;color:#C1533A;box-shadow:0 1px 3px rgba(0,0,0,.18);cursor:pointer}
 .tclr:hover{background:#C1533A;color:#fff}
 #lockScr{position:fixed;inset:0;background:#0F6B5C;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px}
@@ -192,6 +198,7 @@ table.t td.r,table.t th.r{text-align:right}
   <div class="card">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
       <h2 style="margin:0">เลือกโต๊ะเพื่อเก็บเงิน</h2>
+      <button class="btn o sm" id="seatMoveBtn" title="ลูกค้าย้ายที่นั่ง — ย้ายออเดอร์/จำนวนคน/บิลทั้งหมดไปโต๊ะใหม่ ไม่ต้องนับจาน">🪑 ย้ายโต๊ะ</button>
       <div id="liveSum" class="muted" style="margin-left:auto"></div>
     </div>
     <div id="tableGrid"></div>
@@ -916,7 +923,8 @@ function renderBillHead(){
     '<span class="chip" style="font-size:19px">' + (isAwayName(CUR.table) ? '🏠 ' : 'โต๊ะ ') + esc(CUR.table) + '</span>' +
     '<button class="chip g" id="guestChip">👥 ' + (ownGuests || '-') + (hasMerged ? ' คนโต๊ะนี้' : ' คน') + '</button>' +
     '<span class="muted">เปิดบิล ' + hhmm(CUR.openedAt) + ' · ' + minsSince(CUR.openedAt) + ' นาที</span>' +
-    '<button class="btn o sm" id="mergeBtn">🔀 ย้ายบิลไปโต๊ะอื่น</button>' +
+    (isDineKey(CUR.key) ? '<button class="btn o sm" id="seatBtn" title="ลูกค้าย้ายที่นั่ง ไม่ต้องนับจาน">🪑 ย้ายโต๊ะ</button>' : '') +
+    '<button class="btn o sm" id="mergeBtn" title="ให้อีกโต๊ะเป็นคนจ่าย (ต้องนับจานก่อน)">🔀 ย้ายบิลไปให้โต๊ะอื่นจ่าย</button>' +
     '<button class="btn o sm" id="splitBtn">✂️ แยกบางรายการ</button>' +
     '<button class="btn d sm" id="voidBtn" style="margin-left:auto">ยกเลิกบิล</button>';
   /* ออกจากบิล = บันทึกอัตโนมัติ + ปิดสัญญาณเรียกเช็คบิลของโต๊ะนี้ (มาดูแล้ว)
@@ -938,6 +946,10 @@ function renderBillHead(){
     if (hadCall) toast('ปิดสัญญาณเรียกเช็คบิลแล้ว' + (hasItems ? ' · บิลยังเปิดค้างอยู่' : ''));
   };
   $('mergeBtn').onclick = openMerge;
+  if ($('seatBtn')) $('seatBtn').onclick = function(){
+    if (!CUR || CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key])) return;
+    openSeatMoveDest(CUR.key, CUR.table);
+  };
   $('splitBtn').onclick = openSplitBill;
   $('guestChip').onclick = function(){
     if (!CUR || CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key])) return;
@@ -963,7 +975,7 @@ function renderBillHead(){
 function openMerge(){
   if (!CUR || CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key])) return;
   if (!ONLINE) { toast('ต้องเชื่อมต่ออินเทอร์เน็ตก่อนย้ายบิล'); return; }
-  if (!CUR.lines.length) { toast('นับจานของโต๊ะนี้ก่อนย้ายบิล'); return; }
+  if (!CUR.lines.length) { toast('นับจานก่อนย้ายบิล · ถ้าลูกค้าแค่ย้ายที่นั่ง กด 🪑 ย้ายโต๊ะ (ไม่ต้องนับจาน)'); return; }
   var choices = {};
   for (var i = 1; i <= CFG.tables; i++) choices[String(i)] = String(i);
   Object.keys(ORD || {}).forEach(function(k){ choices[k] = ORD[k].table || k; });
@@ -1069,6 +1081,326 @@ async function doMerge(k, tableName){
     source._moving = false;
     $('modalHost').innerHTML = '';
     toast('ย้ายบิลไม่สำเร็จ: ' + e.message);
+  }
+}
+
+/* ---------- 🪑 ย้ายโต๊ะ (ลูกค้าย้ายที่นั่ง) ----------
+   ต่างจาก "ย้ายบิลไปให้โต๊ะอื่นจ่าย" (openMerge) ซึ่งต้องนับจานก่อน และใช้เมื่อ "อีกโต๊ะเป็นคนจ่าย"
+   ปุ่มนี้ใช้เมื่อ "ลูกค้ากลุ่มเดิมแค่ยกของไปนั่งโต๊ะใหม่" → ไม่ต้องนับจาน ย้ายทุกอย่างของรอบปัจจุบันไปทั้งก้อน:
+     1) ออเดอร์ในคิว + ออเดอร์ที่เสิร์ฟแล้ว (racing_order_app/orders, completedOrders) ของรอบนี้ → เปลี่ยน table เป็นโต๊ะใหม่
+        (ทำแบบเดียวกับปุ่ม "ย้ายโต๊ะ" ในเครื่องรับออเดอร์ · ถ้าโต๊ะใหม่เพิ่งปิดบิลหลังเวลาสั่ง จะเลื่อนเวลาให้อยู่หลังเวลาปิดบิล
+        ไม่งั้นระบบจะมองว่าเป็นรอบเก่าของโต๊ะใหม่)
+     2) จำนวนคนของรอบนี้ (guestCounts) · 3) สัญญาณเรียกเช็คบิล · 4) บิลที่แคชเชียร์นับจานค้างไว้ (ถ้ามี)
+     5) จบรอบโต๊ะเดิม (lastClosed) → โต๊ะเดิมว่างทันที และมือถือลูกค้าที่สแกน QR โต๊ะเดิมจะไม่เห็นออเดอร์เก่า
+   ทั้งหมดเขียนใน db.ref().update() ครั้งเดียว (สำเร็จทั้งหมดหรือไม่เปลี่ยนอะไรเลย) + บันทึก log ที่ tableMoves/{วันที่} */
+var SEAT_MOVING = false;
+$('seatMoveBtn').onclick = function(){ openSeatMoveSource(); };
+function isDineKey(k){ return /^\d+$/.test(String(k)) && Number(k) >= 1 && Number(k) <= CFG.tables; }
+function hasOpenLines(o){ return !!(o && o.lines && Object.keys(o.lines).length); }
+
+// ปุ่มบนผังโต๊ะ: เลือกโต๊ะต้นทาง (เฉพาะโต๊ะที่มีลูกค้า)
+function openSeatMoveSource(){
+  if (SEAT_MOVING) return;
+  if (!ONLINE) { toast('ต้องเชื่อมต่ออินเทอร์เน็ตก่อนย้ายโต๊ะ'); return; }
+  var host = $('modalHost'), cells = '';
+  for (var i = 1; i <= CFG.tables; i++) {
+    var t = String(i), k = fbKeySafe(t), o = OPEN[k], od = ORD[k], called = !!(CALLS && CALLS[k]);
+    if (!o && !od && !called) continue;
+    var sub = od ? (od.qty + ' จาน') : (hasOpenLines(o) ? baht(openTotal(o)) : 'เรียกเช็คบิล');
+    cells += '<button class="tbtn busy" data-sk="' + esc(k) + '" data-st="' + esc(t) + '">' + esc(t) + '<span class="sub">' + esc(sub) + '</span></button>';
+  }
+  host.innerHTML =
+    '<div class="mask"><div class="modal">' +
+    '<h3>🪑 ย้ายโต๊ะ — ลูกค้านั่งโต๊ะไหนอยู่?</h3>' +
+    '<div class="muted">เลือกโต๊ะเดิมของลูกค้า แล้วค่อยเลือกโต๊ะใหม่ · ไม่ต้องนับจาน</div>' +
+    (cells ? '<div class="seatGrid">' + cells + '</div>' : '<div class="muted" style="padding:14px 0">ตอนนี้ไม่มีโต๊ะที่มีลูกค้า</div>') +
+    '<div style="display:flex;margin-top:12px"><button class="btn o" id="smvCancel" style="flex:1">ปิด</button></div>' +
+    '</div></div>';
+  $('smvCancel').onclick = function(){ host.innerHTML = ''; };
+  host.querySelectorAll('[data-sk]').forEach(function(b){
+    b.onclick = function(){ openSeatMoveDest(b.dataset.sk, b.dataset.st); };
+  });
+}
+
+// เลือกโต๊ะปลายทาง
+function openSeatMoveDest(srcKey, srcName){
+  if (SEAT_MOVING) return;
+  if (!ONLINE) { toast('ต้องเชื่อมต่ออินเทอร์เน็ตก่อนย้ายโต๊ะ'); return; }
+  var srcHasLines = (CUR && CUR.key === srcKey) ? !!CUR.lines.length : hasOpenLines(OPEN[srcKey]);
+  var host = $('modalHost'), cells = '';
+  for (var i = 1; i <= CFG.tables; i++) {
+    var t = String(i), k = fbKeySafe(t);
+    if (k === srcKey) continue;
+    var o = OPEN[k], od = ORD[k], called = !!(CALLS && CALLS[k]);
+    var cls = 'tbtn free', sub = 'ว่าง', dis = '';
+    if (hasOpenLines(o)) {
+      cls = 'tbtn ord'; sub = 'กำลังเก็บเงิน';
+      if (srcHasLines) { dis = ' disabled'; sub = 'นับจานแล้ว'; }   // บิลนับจานแล้วทั้งคู่ → ให้ใช้ "ย้ายบิล" แทน
+    } else if (od || called || o) { cls = 'tbtn busy'; sub = 'มีลูกค้า (นั่งรวม)'; }
+    cells += '<button class="' + cls + '" data-dk="' + esc(k) + '" data-dt="' + esc(t) + '"' + dis + '>' + esc(t) + '<span class="sub">' + sub + '</span></button>';
+  }
+  host.innerHTML =
+    '<div class="mask"><div class="modal">' +
+    '<h3>🪑 ย้ายลูกค้าโต๊ะ ' + esc(srcName) + ' ไปนั่งโต๊ะไหน?</h3>' +
+    '<div class="muted">ออเดอร์ทั้งหมด (รวมที่เสิร์ฟแล้ว) จำนวนคน และสัญญาณเรียกเช็คบิลจะย้ายตามไป · โต๊ะ ' + esc(srcName) + ' จะว่างทันที · ไม่ต้องนับจาน</div>' +
+    '<div class="seatGrid">' + cells + '</div>' +
+    '<div class="muted" style="font-size:12px">🟩 ว่าง · 🟥 มีลูกค้าอยู่แล้ว = ย้ายไปนั่งรวมโต๊ะเดียวกัน (จ่ายบิลเดียว)</div>' +
+    '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn o" id="smvCancel" style="flex:1">ยกเลิก</button></div>' +
+    '</div></div>';
+  $('smvCancel').onclick = function(){ host.innerHTML = ''; };
+  host.querySelectorAll('[data-dk]').forEach(function(b){
+    if (b.disabled) return;
+    b.onclick = function(){ doSeatMove(srcKey, srcName, b.dataset.dk, b.dataset.dt); };
+  });
+}
+
+// เลือกรอบจำนวนคนที่ยังเปิดอยู่ (กติกาเดียวกับ activeGuestCount) แต่คืนค่า id ของ record ด้วย
+function activeGuestRecord(records, closedAt){
+  if (!records || typeof records !== 'object') return null;
+  var legacy = records.count !== undefined;
+  var ids = legacy ? [''] : Object.keys(records);
+  var closed = parseTs(closedAt), best = null;
+  ids.forEach(function(id){
+    var r = legacy ? records : records[id];
+    if (!r || typeof r !== 'object' || !(Number(r.count) > 0)) return;
+    var start = parseTs(r.startTs || r.updatedAt || r.lastTs);
+    if (Object.prototype.hasOwnProperty.call(r, 'afterClosedAt')) {
+      if (r.afterClosedAt !== (closedAt || '')) return;
+    } else if (closed && (!start || start <= closed)) return;
+    var ts = parseTs(r.lastTs || r.startTs || r.updatedAt);
+    if (!best || (ts && (!best.ts || ts > best.ts))) best = { id:id, rec:r, ts:ts, legacy:legacy };
+  });
+  return best;
+}
+
+function renameAwayTable(oldAway, newTable){
+  var s = String(oldAway == null ? '' : oldAway).trim();
+  for (var i = 0; i < AWAY_PFX.length; i++){
+    var p = AWAY_PFX[i];
+    if (s.indexOf(p) === 0) {
+      var rest = s.slice(p.length);
+      var sp = /^\s+/.test(rest) ? ' ' : '';
+      return p + sp + String(newTable);
+    }
+  }
+  return s;
+}
+
+async function doSeatMove(src, srcName, dst, dstName){
+  if (SEAT_MOVING || src === dst) return;
+  if (!ONLINE) { toast('ต้องเชื่อมต่ออินเทอร์เน็ตก่อนย้ายโต๊ะ'); return; }
+  var fromBill = !!(CUR && CUR.key === src);
+  if (CUR && !fromBill) return;
+  if (fromBill && (CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key]))) return;
+  var joining = !!(ORD[dst] || OPEN[dst] || (CALLS && CALLS[dst]));
+  if (!confirm('ย้ายลูกค้าโต๊ะ ' + srcName + ' ➜ โต๊ะ ' + dstName + ' ?' +
+      (joining ? '\n\n⚠️ โต๊ะ ' + dstName + ' มีลูกค้าอยู่แล้ว — จะรวมเป็นโต๊ะเดียวกัน จ่ายบิลเดียว' : '') +
+      '\n\nออเดอร์ทั้งหมดของรอบนี้ (รวมที่เสิร์ฟแล้ว) จำนวนคน และบิลที่ค้างไว้ จะย้ายไปโต๊ะ ' + dstName +
+      '\nโต๊ะ ' + srcName + ' จะว่างทันที · ยังไม่รับเงิน')) return;
+
+  // เช็คของกลับบ้านที่ผูกกับโต๊ะเดิม (เช่น "กลับบ้าน 18" ➜ "กลับบ้าน 11")
+  var awayMoves = [], awaySeen = {};
+  if (isDineKey(src) && isDineKey(dst)) {
+    var linkedElsewhere = {}, srcLinkedMap = {};
+    Object.keys(OPEN || {}).forEach(function(k){
+      String((OPEN[k] || {}).linked || '').split(', ').forEach(function(n){
+        n = n.trim(); if (!n) return;
+        if (k === src) srcLinkedMap[fbKeySafe(n)] = n;
+        else linkedElsewhere[fbKeySafe(n)] = 1;
+      });
+    });
+    if (fromBill) (CUR.linked || []).forEach(function(n){ n = String(n || '').trim(); if (n) srcLinkedMap[fbKeySafe(n)] = n; });
+    var addAway = function(name){
+      var ok = fbKeySafe(name); if (!ok || awaySeen[ok]) return;
+      awaySeen[ok] = 1;
+      var nn = renameAwayTable(name, dstName);
+      if (nn && nn !== name) awayMoves.push({ oldName:name, newName:nn, oldKey:ok, newKey:fbKeySafe(nn) });
+    };
+    // 1) ที่ผูกเข้าบิลโต๊ะนี้ไว้แล้ว → ย้ายตามอัตโนมัติ
+    Object.keys(srcLinkedMap).forEach(function(ok){
+      var nm = srcLinkedMap[ok];
+      if (isAwayName(nm) && xcMatchTable(nm, srcName)) addAway(nm);
+    });
+    // 2) ที่ยังไม่ได้ผูกเข้าบิล แต่มีออเดอร์กลับบ้านเลขเดียวกับโต๊ะเดิม → ถามยืนยันก่อน (กันเคสคนละคน)
+    var cand = awayFor(srcName, linkedElsewhere).filter(function(x){ return !awaySeen[x.key] && !hasOpenLines(OPEN[x.key]); });
+    if (cand.length) {
+      var aq = 0, oldNames = cand.map(function(x){ aq += x.qty; return x.name; }).join(', ');
+      var newNames = cand.map(function(x){ return renameAwayTable(x.name, dstName); }).join(', ');
+      if (confirm('พบออเดอร์กลับบ้าน "' + oldNames + '" (' + aq + ' ถุง) ค้างอยู่ด้วย\nเป็นของลูกค้าโต๊ะ ' + srcName + ' ที่ย้ายไปโต๊ะ ' + dstName + ' ใช่ไหม?\n\nตกลง = ย้ายเป็น "' + newNames + '" ตามไปด้วย\nยกเลิก = ไม่ต้องย้าย (เป็นลูกค้ากลับบ้านคนละคน)')) {
+        cand.forEach(function(x){ addAway(x.name); });
+      }
+    }
+  }
+
+  SEAT_MOVING = true;
+  if (fromBill) { CUR._moving = true; clearTimeout(SAVE_T); SAVE_T = null; }
+  var host = $('modalHost');
+  host.innerHTML = '<div class="mask"><div class="modal" style="text-align:center"><h3>กำลังย้ายโต๊ะ ' + esc(srcName) + ' ➜ ' + esc(dstName) + '…</h3><div class="muted">รอให้บันทึกสำเร็จก่อน ห้ามปิดหน้านี้</div></div></div>';
+  try {
+    var today = localDateStr();
+    var reqs = [
+      db.ref(BASE + 'orders').once('value'),
+      db.ref(BASE + 'completedOrders').orderByChild('timestamp').startAt(today).once('value'),
+      db.ref(POS + '/lastClosed/' + src).once('value'),
+      db.ref(POS + '/lastClosed/' + dst).once('value'),
+      db.ref(BASE + 'guestCounts/' + today + '/' + src).once('value'),
+      db.ref(BASE + 'guestCounts/' + today + '/' + dst).once('value'),
+      db.ref(BASE + 'billing_requests/' + src).once('value'),
+      rOpen.child(src).once('value'),
+      rOpen.child(dst).once('value')
+    ];
+    awayMoves.forEach(function(am){
+      reqs.push(db.ref(POS + '/lastClosed/' + am.oldKey).once('value'));
+      reqs.push(db.ref(POS + '/lastClosed/' + am.newKey).once('value'));
+    });
+    var snaps = await Promise.all(reqs);
+    if (!ONLINE) throw new Error('การเชื่อมต่อขาด กรุณาลองใหม่เมื่อออนไลน์');
+    var lcSrc = snaps[2].val() || '', lcDst = snaps[3].val() || '';
+    var lcSrcD = parseTs(lcSrc), lcDstD = parseTs(lcDst);
+    // เวลาใหม่ต้องอยู่หลังเวลาปิดบิลล่าสุดของโต๊ะปลายทาง (+1 วินาที เพราะ localStamp ละเอียดแค่วินาที)
+    var bumpTs = lcDstD ? localStamp(new Date(lcDstD.getTime() + 1000)) : '';
+    var dstTable = String(dstName), upd = {}, nOrders = 0, nQty = 0, awayQty = 0;
+
+    // 1) ออเดอร์ของรอบปัจจุบัน (กติกาเดียวกับ computeOrd: วันนี้ + หลังปิดบิลล่าสุดของโต๊ะเดิม)
+    var inSrcRound = function(o){
+      if (!o || o.table == null || fbKeySafe(String(o.table).trim()) !== src) return false;
+      var ts = parseTs(o.timestamp);
+      if (!ts || localDateStr(ts) !== today) return false;
+      return !(lcSrcD && ts.getTime() <= lcSrcD.getTime());
+    };
+    var moveRows = function(path, rows){
+      Object.keys(rows || {}).forEach(function(k){
+        var o = rows[k]; if (!inSrcRound(o)) return;
+        upd[BASE + path + '/' + k + '/table'] = dstTable;
+        var ts = parseTs(o.timestamp);
+        if (lcDstD && ts.getTime() <= lcDstD.getTime()) upd[BASE + path + '/' + k + '/timestamp'] = bumpTs;
+        nOrders++; nQty += Number(o.quantity) || 1;
+      });
+    };
+    var pendRows = snaps[0].val(), compRows = snaps[1].val();
+    moveRows('orders', pendRows);
+    moveRows('completedOrders', compRows);
+
+    // 1.5) ย้ายออเดอร์กลับบ้านที่ผูกกับโต๊ะ (เฉพาะรอบปัจจุบันของชื่อกลับบ้านนั้น)
+    var awayRenameMap = {};
+    var stamp = seatingCloseStamp();
+    awayMoves.forEach(function(am, idx){
+      var lcAwSrcD = parseTs(snaps[9 + idx * 2].val() || '');
+      var lcAwDstD = parseTs(snaps[9 + idx * 2 + 1].val() || '');
+      var bumpAwTs = lcAwDstD ? localStamp(new Date(lcAwDstD.getTime() + 1000)) : '';
+      var movedThis = 0;
+      var moveAw = function(path, rows){
+        Object.keys(rows || {}).forEach(function(k){
+          var o = rows[k];
+          if (!o || o.table == null || fbKeySafe(String(o.table).trim()) !== am.oldKey) return;
+          var ts = parseTs(o.timestamp);
+          if (!ts || localDateStr(ts) !== today) return;
+          if (lcAwSrcD && ts.getTime() <= lcAwSrcD.getTime()) return;
+          upd[BASE + path + '/' + k + '/table'] = am.newName;
+          if (lcAwDstD && ts.getTime() <= lcAwDstD.getTime()) upd[BASE + path + '/' + k + '/timestamp'] = bumpAwTs;
+          movedThis += Number(o.quantity) || 1;
+        });
+      };
+      moveAw('orders', pendRows);
+      moveAw('completedOrders', compRows);
+      awayQty += movedThis;
+      awayRenameMap[am.oldName] = am.newName;
+      upd[POS + '/lastClosed/' + am.oldKey] = stamp;
+      if (OPEN[am.oldKey] && !hasOpenLines(OPEN[am.oldKey])) upd[POS + '/open/' + am.oldKey] = null;
+    });
+
+    // 2) จำนวนคน
+    var gBase = BASE + 'guestCounts/' + today + '/';
+    var sG = activeGuestRecord(snaps[4].val(), lcSrc), dG = activeGuestRecord(snaps[5].val(), lcDst);
+    var movedGuests = 0;
+    if (sG) {
+      movedGuests = Number(sG.rec.count) || 0;
+      if (dG) {   // โต๊ะใหม่มีลูกค้าอยู่แล้ว (นั่งรวม) → บวกจำนวนคน
+        var dp = gBase + dst + (dG.legacy ? '' : '/' + dG.id);
+        upd[dp + '/count'] = (Number(dG.rec.count) || 0) + movedGuests;
+        upd[dp + '/lastTs'] = localStamp();
+      } else {
+        var nid = sG.legacy ? db.ref().push().key : sG.id;
+        var rec = Object.assign({}, sG.rec, { table:dstTable, lastTs:localStamp(), afterClosedAt:lcDst });
+        var dVal = snaps[5].val();
+        if (dVal && dVal.count !== undefined) { var wrapRec = {}; wrapRec[nid] = rec; upd[gBase + dst] = wrapRec; }   // ข้อมูลเก่ารูปแบบเดิม → แทนทั้งก้อน
+        else upd[gBase + dst + '/' + nid] = rec;
+      }
+      upd[gBase + src + (sG.legacy ? '' : '/' + sG.id)] = null;
+    }
+
+    // 3) สัญญาณเรียกเช็คบิล
+    var call = snaps[6].val();
+    if (call) {
+      upd[BASE + 'billing_requests/' + dst] = Object.assign({}, typeof call === 'object' ? call : {}, { table:dstTable });
+      upd[BASE + 'billing_requests/' + src] = null;
+    }
+
+    // 4) บิลที่แคชเชียร์นับจานค้างไว้
+    var srcRec = fromBill ? (CUR.lines.length ? openRecordFromCur() : null) : (hasOpenLines(snaps[7].val()) ? snaps[7].val() : null);
+    var dOpen = snaps[8].val();
+    if (srcRec && hasOpenLines(dOpen)) throw new Error('โต๊ะ ' + dstName + ' มีบิลที่นับจานไว้แล้ว — ใช้ปุ่ม "ย้ายบิลไปให้โต๊ะอื่นจ่าย" แทน');
+    if (srcRec) {
+      var nr = JSON.parse(JSON.stringify(srcRec));
+      nr.table = dstTable; nr.staff = STAFF || ''; nr.updatedAt = localStamp();
+      if (dG) {
+        var addG = Number(dG.rec.count) || 0;
+        nr.guests = (Number(nr.guests) || 0) + addG;
+        if (nr.segments && nr.segments.length) nr.baseGuests = (Number(nr.baseGuests) || 0) + addG;
+      }
+      var op = parseTs(nr.openedAt);
+      if (lcDstD && (!op || op.getTime() <= lcDstD.getTime())) nr.openedAt = bumpTs;   // กันระบบเทียบออเดอร์ดึงรายการของลูกค้าคนก่อนที่โต๊ะใหม่
+      if (nr.linked) {
+        var lk = [], lkSeen = {};
+        String(nr.linked).split(', ').forEach(function(n){
+          n = n.trim(); if (!n) return;
+          var rn = awayRenameMap[n] || n;
+          if (!lkSeen[rn]) { lkSeen[rn] = 1; lk.push(rn); }
+        });
+        nr.linked = lk.join(', ');
+      }
+      var nt = 'ย้ายโต๊ะจาก ' + srcName;
+      nr.note = nr.note ? nr.note + ' | ' + nt : nt;
+      upd[POS + '/open/' + dst] = nr;
+    } else if (hasOpenLines(dOpen) && movedGuests > 0) {
+      // โต๊ะเดิมยังไม่ได้นับจาน แต่ย้ายมานั่งรวมกับโต๊ะใหม่ที่นับจานค้างไว้แล้ว → บวกจำนวนคนในบิลโต๊ะใหม่ให้ตรงกัน
+      upd[POS + '/open/' + dst + '/guests'] = (Number(dOpen.guests) || 0) + movedGuests;
+      if (dOpen.segments && (Array.isArray(dOpen.segments) ? dOpen.segments.length : Object.keys(dOpen.segments).length)) {
+        upd[POS + '/open/' + dst + '/baseGuests'] = (Number(dOpen.baseGuests) || 0) + movedGuests;
+      }
+      upd[POS + '/open/' + dst + '/updatedAt'] = localStamp();
+    }
+    upd[POS + '/open/' + src] = null;
+
+    if (!nOrders && !awayQty && !sG && !call && !srcRec) throw new Error('ไม่พบออเดอร์ของโต๊ะ ' + srcName + ' ในรอบนี้');
+
+    // 5) จบรอบโต๊ะเดิม + log
+    upd[POS + '/lastClosed/' + src] = stamp;
+    var logKey = db.ref(POS + '/tableMoves/' + today).push().key;
+    var moveLog = {
+      fromTable:String(srcName), toTable:dstTable, joined:joining, orders:nOrders, qty:nQty,
+      guests:movedGuests, billAmount: srcRec ? openTotal(srcRec) : 0, staff:STAFF || '', at:stamp, source:'cashier'
+    };
+    if (awayMoves.length) {
+      moveLog.awayMoved = awayMoves.map(function(x){ return x.oldName + '->' + x.newName; }).join(', ');
+      moveLog.awayQty = awayQty;
+    }
+    upd[POS + '/tableMoves/' + today + '/' + logKey] = moveLog;
+
+    await db.ref().update(upd);   // ทุกอย่างสำเร็จพร้อมกัน หรือไม่เปลี่ยนอะไรเลย
+    delete OPEN[src];
+    if (fromBill) { CUR = null; showView('tables'); }
+    host.innerHTML = '';
+    renderTables();
+    toast('ย้ายโต๊ะ ' + srcName + ' ➜ ' + dstName + ' แล้ว · ' + nQty + ' จาน' +
+      (awayQty ? ' · กลับบ้าน ' + awayQty + ' ถุง' : '') +
+      (movedGuests ? ' · ' + movedGuests + ' คน' : ''));
+  } catch (e) {
+    if (fromBill && CUR) CUR._moving = false;
+    host.innerHTML = '';
+    toast('ย้ายโต๊ะไม่สำเร็จ: ' + (e && e.message));
+  } finally {
+    SEAT_MOVING = false;
   }
 }
 
@@ -1515,8 +1847,7 @@ function askDiscount(){
 }
 
 /* ---------- save open bill ---------- */
-function saveOpen(immediate){
-  if (!CUR || CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key])) return;
+function openRecordFromCur(){
   var obj = { table: CUR.table, guests: CUR.guests || 0, openedAt: CUR.openedAt, discount: CUR.discount || 0,
               note: CUR.note || '', staff: STAFF || '', updatedAt: localStamp(), lines: {} };
   if (CUR.splitFromTable) obj.splitFromTable = CUR.splitFromTable;
@@ -1527,6 +1858,11 @@ function saveOpen(immediate){
     if (l.mergedTable) obj.lines[l.uid].mergedTable = String(l.mergedTable);
   });
   if (CUR.linked && CUR.linked.length) obj.linked = CUR.linked.join(', ');
+  return obj;
+}
+function saveOpen(immediate){
+  if (!CUR || CUR._moving || (typeof CLOSING !== 'undefined' && CLOSING[CUR.key])) return;
+  var obj = openRecordFromCur();
   CUR._pushed = true;
   var key = CUR.key;
   clearTimeout(SAVE_T); SAVE_T = null;
@@ -1651,7 +1987,7 @@ function loadCrossCheck(){
       var o = v[k] || {};
       var m1 = matchAnyTable(o.table);
       if (m1 && (m1.kind === 'dine' ? dineRowOk(o, m1.baseTable) : awayRowOk(o))) {
-        rows.push({ item:o.item, qty:Number(o.quantity)||1, ts:o.timestamp, pending:true, kind:m1.kind, rawTable:o.table });
+        rows.push({ item:o.item, qty:Number(o.quantity)||1, ts:o.timestamp, pending:true, kind:m1.kind, rawTable:o.table, unitPrice:Number(o.unitPrice)||0, comment:o.comment||'' });
       }
     });
   }).catch(function(){});
@@ -1661,7 +1997,7 @@ function loadCrossCheck(){
       var o = v[k] || {};
       var m2 = matchAnyTable(o.table);
       if (m2 && (m2.kind === 'dine' ? dineRowOk(o, m2.baseTable) : awayRowOk(o))) {
-        rows.push({ item:o.item, qty:Number(o.quantity)||1, ts:o.timestamp, pending:false, kind:m2.kind, rawTable:o.table });
+        rows.push({ item:o.item, qty:Number(o.quantity)||1, ts:o.timestamp, pending:false, kind:m2.kind, rawTable:o.table, unitPrice:Number(o.unitPrice)||0, comment:o.comment||'' });
       }
     });
   }).catch(function(){});
@@ -1673,13 +2009,21 @@ function loadCrossCheck(){
     rows.forEach(function(r){
       var g = (r.kind === 'dine') ? '' : String(r.kind || '');
       if (!groups[g]) { groups[g] = { agg:{}, q:0, amt:0, label:g }; order.push(g); }
-      var G = groups[g], key = r.item || '-';
+      var G = groups[g];
+      var cmt = String(r.comment || '').trim();
+      var extraMatches = cmt.match(/\(\+฿?(\d+)\)/g);
+      var extraSum = 0;
+      if (extraMatches) {
+        extraMatches.forEach(function(m){ var n = Number(m.replace(/[^\d]/g, '')); if (isFinite(n)) extraSum += n; });
+      }
+      var key = (r.item || '-') + (extraSum > 0 && cmt ? ' (' + cmt + ')' : '');
       G.agg[key] = (G.agg[key] || 0) + r.qty;
       G.q += r.qty;
-      /* ใช้ราคาจากเมนูของเครื่องเก็บเงิน (CAT) ก่อน ถ้าไม่เจอชื่อค่อยใช้ราคาของระบบออเดอร์ */
+      /* ใช้ unitPrice ที่ส่งมาจากหน้าลูกค้าก่อน (รวมค่าพิเศษ/ท็อปปิ้งแล้ว) ถ้าไม่มีค่อยใช้ราคาเมนู + (+฿) ในคอมเมนต์ */
       var catPrice = null;
       CAT.forEach(function(c){ if (catPrice === null && c.name === r.item) catPrice = c.price; });
-      G.amt += (catPrice !== null ? catPrice : (Number(PRICES[r.item]) || 0)) * r.qty;
+      var unitP = r.unitPrice > 0 ? r.unitPrice : ((catPrice !== null ? catPrice : (Number(PRICES[r.item]) || 0)) + extraSum);
+      G.amt += unitP * r.qty;
     });
     order.sort(function(a,b){ return a === '' ? -1 : (b === '' ? 1 : a.localeCompare(b)); });
 
